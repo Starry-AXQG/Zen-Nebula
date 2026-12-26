@@ -1,9 +1,5 @@
-/* Add rounded corners to player holder */
-.player-holder {
-  border-radius: 7.6px !important; /* Adjust the radius as needed */
-}
+/* ------------------------- Nebula Picture in Picture ------------------------- */
 
-/* Always round all PiP content and backgrounds */
 @media not -moz-pref("nebula.pip.disabled") {
   @-moz-document url("chrome://global/content/pictureinpicture/player.xhtml")
   {
@@ -11,21 +7,22 @@
     .player-holder {
       border-radius: 9px !important;
       overflow: hidden !important;
+
+      @media (-moz-pref("nebula-pip-square-corners")) {
+        border-radius: 0 !important;
+      }
     }
 
     .player-holder {
       clip-path: none !important;
     }
-  }
-}
 
-/* ------------------------- Nebula Picture in Picture ------------------------- */
-
-@media not -moz-pref("nebula.pip.disabled") {
-  @-moz-document url("chrome://global/content/pictureinpicture/player.xhtml")
-  {
     /* noinspection CssInvalidFunction */
-    * {
+    :root {
+      /* player.css forces a dark scheme, so light-dark() below would stay
+       * dark while the glass turns light in light mode. Follow the system. */
+      color-scheme: light dark !important;
+
       --nebula-primary-color: #a0d490;
       --nebula-colors-primary: color-mix(
         in srgb,
@@ -71,17 +68,6 @@
         );
       }
 
-      /* Material: Glass */
-      --nebula-mat-ga-background: color-mix(
-        in srgb,
-        var(--nebula-colors-secondary) 75%,
-        transparent
-      );
-      --nebula-mat-ga-shadow-color: color-mix(
-        in srgb,
-        var(--nebula-colors-secondary) 75%,
-        light-dark(black, white)
-      );
       --toolbarbutton-hover-background: color-mix(
         in srgb,
         light-dark(#1d1d1d, #ebebeb) 10%,
@@ -91,14 +77,6 @@
         rgb(0 0 0 / 7%),
         rgb(255 255 255 / 11%)
       );
-
-      @media -moz-pref("nebula.theme.force-dark-shadows") {
-        --nebula-mat-ga-shadow-color: color-mix(
-          in srgb,
-          var(--nebula-colors-secondary) 75%,
-          black
-        );
-      }
     }
 
     @keyframes pip-fadein-html {
@@ -133,27 +111,12 @@
       }
     }
 
-    @media -moz-pref("nebula.pip.rounded") {
-      /* This won't work on Linux (sadly), might be just a Gnome thing. */
-      /* If you're seeing this, create an issue if it does indeed work */
-
-      @media (-moz-platform: windows) {
-        window,
-        html,
-        body {
-          /* Share same radius as macOS for the sake of simplicity later */
-          border-radius: 9px !important;
-        }
-      }
-    }
-
     html {
       animation: pip-fadein-html 0.5s ease !important;
     }
 
     .player-holder {
       animation: pip-fadein-player 0.5s ease !important;
-      clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
     }
 
     #controls {
@@ -215,6 +178,12 @@
 
         &:hover {
           background-color: black !important;
+
+          @media (prefers-color-scheme: light) {
+            &::before {
+              fill: white !important;
+            }
+          }
         }
       }
 
@@ -287,8 +256,8 @@
           margin: 0 !important;
 
           /* noinspection CssInvalidFunction */
-          #scrubber::-moz-range-progress {
-            background: white !important;
+          &#scrubber::-moz-range-progress {
+            background: light-dark(black, white) !important;
           }
 
           /* noinspection CssInvalidFunction */
@@ -301,7 +270,7 @@
 
           /* noinspection CssInvalidFunction */
           &::-moz-range-thumb {
-            background: white !important;
+            background: light-dark(black, white) !important;
             width: 12px !important;
             height: 12px !important;
             border: none !important;
@@ -475,20 +444,6 @@
         }
 
         /* noinspection CssInvalidFunction */
-        & > .panel-fieldset {
-          background-color: var(--nebula-mat-ga-background) !important;
-          backdrop-filter: blur(15px);
-          filter: blur(0);
-          transition:
-            backdrop-filter 0.3s ease,
-            filter 0.3s ease;
-          border: 1px solid
-            light-dark(rgb(20 20 20 / 20%), rgb(235 235 235 / 30%)) !important;
-          box-shadow: 0 0 10px var(--nebula-mat-ga-shadow-color) !important;
-          padding: 0 !important;
-        }
-
-        /* noinspection CssInvalidFunction */
         .grey-line {
           width: calc(100% - 10px) !important;
           margin: 0 auto !important;
@@ -502,11 +457,6 @@
           bottom: 70px !important;
           opacity: 0 !important;
           pointer-events: none !important;
-
-          & > .panel-fieldset {
-            backdrop-filter: none !important;
-            filter: blur(5px);
-          }
         }
       }
 

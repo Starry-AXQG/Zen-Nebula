@@ -24,23 +24,12 @@
   background: light-dark(rgb(255 255 255 / 70%), rgb(0 0 0 / 45%)) !important;
   backdrop-filter: var(--nebula-glass) !important;
   outline: none !important;
-  scale: 1.01 !important;
 }
 
 /* Transparent pages leave plain glass see-through; see sidebar.css. */
 @media (-moz-pref("browser.tabs.allow_transparent_browser")) {
   #urlbar[open] .urlbar-background {
-    backdrop-filter: var(
-      --nebula-glass-underlay-dark,
-      url("../filters/glass-underlay.svg#dark")
-    ) !important;
-  }
-
-  :root[zen-should-be-dark-mode="false"] #urlbar[open] .urlbar-background {
-    backdrop-filter: var(
-      --nebula-glass-underlay-light,
-      url("../filters/glass-underlay.svg#light")
-    ) !important;
+    backdrop-filter: var(--nebula-glass-underlay) !important;
   }
 }
 
@@ -50,6 +39,17 @@
   overflow: hidden !important;
   backdrop-filter: none !important;
   animation: fade-in 0.2s ease-in !important;
+}
+
+/* Zen 1.26 adds an opaque acrylic underlay behind the URL bar. With
+ * transparent pages Nebula paints its own floor, so that layer is redundant;
+ * left visible, it shows through the glass as a dark block above the floating
+ * bar. Without them it is what keeps the sidebar's tabs from showing through
+ * the open bar, so it stays. */
+@media (-moz-pref("browser.tabs.allow_transparent_browser")) {
+  #zen-urlbar-underlay {
+    display: none !important;
+  }
 }
 
 /* Opacity for URL bar when opening */
@@ -176,7 +176,9 @@
     opacity 0.3s cubic-bezier(0.175, 0.385, 0.12, 1) !important;
 }
 
-#browser:has(#urlbar[open]) .browserStack {
+#browser:has(#urlbar[open])
+  .browserSidebarContainer:is(.deck-selected, [zen-split="true"])
+  .browserStack {
   scale: 1.04 !important;
   opacity: 1 !important;
 }
@@ -193,14 +195,18 @@
     transition: opacity 0.3s cubic-bezier(0.175, 0.385, 0.12, 1);
   }
 
-  #browser:has(#urlbar[open]) .browserStack::after {
+  #browser:has(#urlbar[open])
+    .browserSidebarContainer:is(.deck-selected, [zen-split="true"])
+    .browserStack::after {
     opacity: 0.45;
   }
 }
 
 /* Style 4 - Blur (the pre-4.0 default) */
 @media (-moz-pref("nebula-urlbar-animation", 4)) {
-  #browser:has(#urlbar[open]) .browserStack {
+  #browser:has(#urlbar[open])
+    .browserSidebarContainer:is(.deck-selected, [zen-split="true"])
+    .browserStack {
     scale: 1.075 !important;
     filter: brightness(70%) blur(16px) saturate(140%) !important;
   }
@@ -215,7 +221,9 @@
       opacity 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
   }
 
-  #browser:has(#urlbar[open]) .browserStack {
+  #browser:has(#urlbar[open])
+    .browserSidebarContainer:is(.deck-selected, [zen-split="true"])
+    .browserStack {
     scale: 0.95 !important;
     filter: brightness(60%) blur(4px) !important;
     opacity: 1 !important;
@@ -231,7 +239,9 @@
       opacity 0.3s cubic-bezier(0.175, 0.385, 0.12, 1) !important;
   }
 
-  #browser:has(#urlbar[open]) .browserStack {
+  #browser:has(#urlbar[open])
+    .browserSidebarContainer:is(.deck-selected, [zen-split="true"])
+    .browserStack {
     filter: saturate(0%) brightness(20%) !important;
     opacity: 0.85 !important;
     scale: 1.05 !important;
@@ -261,7 +271,9 @@
     transform: none !important;
   }
 
-  #browser:has(#urlbar[open]) .browserStack {
+  #browser:has(#urlbar[open])
+    .browserSidebarContainer:is(.deck-selected, [zen-split="true"])
+    .browserStack {
     filter: none !important;
     opacity: 1 !important;
     scale: 1 !important;
@@ -342,10 +354,26 @@
   }
 }
 
+/* Custom gradient (Style 4) */
+@media (-moz-pref("nebula-glow-gradient", 4)) {
+  #urlbar[open] #urlbar-results > *::before {
+    background: var(--nebula-glow-custom);
+    background-size: 300% 100%;
+    filter: blur(20px) brightness(1);
+  }
+}
+
 /* Smooth opacity transition on hover */
 #urlbar[open] #urlbar-results > *:hover::before {
   opacity: 0.81;
   animation-play-state: running;
+}
+
+/* Keep the hover glow still (Tabs and sidebar setting). */
+@media (-moz-pref("nebula-hover-glow-still")) {
+  #urlbar[open] #urlbar-results > *:hover::before {
+    animation-play-state: paused;
+  }
 }
 
 @keyframes urlbar-gradient {

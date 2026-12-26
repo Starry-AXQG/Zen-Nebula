@@ -38,41 +38,22 @@
   border-radius: var(--nebula-border-radius) !important;
 }
 
-/* Transparent pages (about: pages, or any page when transparent browsing is
- * on, as with Transparent Zen or Zen Internet) leave the blur see-through, so
- * the sharp page text shows through the glass. An SVG filter adds an opaque
- * floor under the blur; over opaque pages it looks the same as plain blur.
- * Gecko skips CSS filters after a url() filter, so the floor, blur and
- * saturation are one filter. The core script generates it from the glass
- * settings; the bundled file is the fallback. */
+/* With transparent browsing on, Settings, the other parent-process about:
+ * pages, and sites made see-through by Zen Internet or Transparent Zen would
+ * show sharp page text through the compact sidebar's glass. A layer under the
+ * glass fills only the see-through pixels with a solid floor, so the sidebar
+ * stays dark there, sliding or settled. Over opaque pages the floor is
+ * hidden and the glass looks unchanged. */
 @media (-moz-pref("browser.tabs.allow_transparent_browser")) {
   :root[zen-compact-mode="true"]:not([inDOMFullscreen="true"])
-    #titlebar
-    > .zen-toolbar-background {
-    backdrop-filter: var(
-      --nebula-glass-underlay-dark,
-      url("../filters/glass-underlay.svg#dark")
-    ) !important;
-  }
-
-  :root[zen-compact-mode="true"][zen-should-be-dark-mode="false"]:not(
-      [inDOMFullscreen="true"]
-    )
-    #titlebar
-    > .zen-toolbar-background {
-    backdrop-filter: var(
-      --nebula-glass-underlay-light,
-      url("../filters/glass-underlay.svg#light")
-    ) !important;
-  }
-
-  /* While the sidebar slides, part of it is off-screen with no backdrop, so
-   * the floor would show as a black edge. The core script marks the slide. */
-  :root[zen-compact-mode="true"]:not([inDOMFullscreen="true"])
-    #navigator-toolbox[nebula-sliding]
-    #titlebar
-    > .zen-toolbar-background {
-    backdrop-filter: var(--nebula-glass) !important;
+    #titlebar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    border-radius: var(--nebula-border-radius);
+    backdrop-filter: var(--nebula-glass-floor);
   }
 }
 
@@ -91,7 +72,7 @@ html[nebula-compact-mode] #titlebar > .zen-browser-generic-background,
 :root[zen-compact-mode="true"] #titlebar > .zen-browser-generic-background {
   background: transparent !important;
   border-radius: var(--nebula-border-radius) !important;
-  box-shadow: 0 4px 14px var(--nebula-color-shadow) !important;
+  box-shadow: var(--nebula-glass-shadow) !important;
   backdrop-filter: var(--nebula-glass) !important;
   isolation: auto !important;
   contain: none !important;
@@ -245,8 +226,10 @@ html[nebula-single-toolbar][nebula-compact-mode] #titlebar {
 @media (not (-moz-pref("nebula-bookmarks-autohide", 0))) {
   /* Disabled while compact mode hides the toolbar, to prevent conflicts.
    * Zen's live attribute is used: it only writes
-   * zen.view.compact.enable-at-startup on some toggles. */
-  :root:not([zen-compact-mode="true"]) {
+   * zen.view.compact.enable-at-startup on some toggles. Single toolbar has
+   * no bar to hover above the bookmarks, which would never reappear, so a
+   * saved choice is ignored there (the Mods page hides the setting). */
+  :root:not([zen-compact-mode="true"], [zen-single-toolbar="true"]) {
     #personal-bookmarks toolbarbutton.bookmark-item:not(#OtherBookmarks),
     #import-button {
       background-color: light-dark(
@@ -294,7 +277,7 @@ html[nebula-single-toolbar][nebula-compact-mode] #titlebar {
   }
 
   @media not (-moz-pref("zen.view.compact.hide-toolbar")) {
-    :root[zen-compact-mode="true"] {
+    :root[zen-compact-mode="true"]:not([zen-single-toolbar="true"]) {
       #personal-bookmarks toolbarbutton.bookmark-item:not(#OtherBookmarks),
       #import-button {
         background-color: light-dark(
@@ -391,23 +374,14 @@ findbar {
   background: var(--nebula-color-glass) !important;
   backdrop-filter: var(--nebula-glass) !important;
   border-radius: var(--nebula-border-radius) !important;
-  box-shadow: 0 4px 14px var(--nebula-color-shadow) !important;
+  outline: none !important;
+  box-shadow: var(--nebula-glass-shadow) !important;
 }
 
 /* Transparent pages leave plain glass see-through (see above). */
 @media (-moz-pref("browser.tabs.allow_transparent_browser")) {
   findbar {
-    backdrop-filter: var(
-      --nebula-glass-underlay-dark,
-      url("../filters/glass-underlay.svg#dark")
-    ) !important;
-  }
-
-  :root[zen-should-be-dark-mode="false"] findbar {
-    backdrop-filter: var(
-      --nebula-glass-underlay-light,
-      url("../filters/glass-underlay.svg#light")
-    ) !important;
+    backdrop-filter: var(--nebula-glass-underlay) !important;
   }
 }
 
@@ -465,14 +439,6 @@ findbar .findbar-find-next {
   margin-right: 4px !important;
 }
 
-findbar .findbar-close {
-  width: 18px !important;
-  height: 18px !important;
-  padding: 2px !important;
-  font-size: 10px !important;
-  margin-left: auto !important;
-}
-
 findbar toolbarbutton:hover {
   background: light-dark(rgb(255 255 255 / 60%), rgb(0 0 0 / 60%)) !important;
   transform: scale(1.05) !important;
@@ -490,10 +456,9 @@ findbar toolbarbutton:active {
   font-weight: 600 !important;
 }
 
-/* The library sidebar needs its own glass surface behind its contents. */
+/* Tint only: this panel sits beside the page, with nothing behind to blur. */
 #sidebar-box {
   background: var(--nebula-color-glass) !important;
-  backdrop-filter: var(--nebula-glass) !important;
   border: none !important;
 }
 

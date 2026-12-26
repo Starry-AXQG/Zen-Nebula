@@ -11,6 +11,22 @@
     var(--var-nebula-color-glass-dark, rgb(0 0 0 / 40%))
   ) !important;
 
+  /* Glass is flat: one tint, one blur and one soft shadow. The blur is what
+   * costs, at much the same price for any radius, so blur only surfaces that
+   * float over the page or over other content, and never glass that lies on
+   * glass. */
+  --nebula-glass-shadow: 0 4px 14px var(--nebula-color-shadow) !important;
+
+  /* Custom hover glow. The first color closes the loop, so the sliding
+   * gradient repeats without a seam. */
+  --nebula-glow-custom: linear-gradient(
+    45deg,
+    var(--var-nebula-glow-color-1, #ff8a00),
+    var(--var-nebula-glow-color-2, #e52e71),
+    var(--var-nebula-glow-color-3, #00c9ff),
+    var(--var-nebula-glow-color-1, #ff8a00)
+  ) !important;
+
   /* Layout */
   /* Radius scale. Surfaces (tabs, cards, the URL bar, panels) use the
    * configured radius. Controls nested in a surface subtract a 4px inset, and
@@ -33,6 +49,15 @@
   --nebula-workspace-grayscale: var(
     --var-nebula-workspace-grayscale,
     100%
+  ) !important;
+  --nebula-active-tab-glow-color: var(
+    --var-nebula-active-tab-glow-color,
+    #00c9ff
+  ) !important;
+  --nebula-folder-color: var(--var-nebula-folder-color, #4f8cff) !important;
+  --nebula-media-player-offset: var(
+    --var-nebula-media-player-offset,
+    0px
   ) !important;
 
   /* Tint */
@@ -68,22 +93,84 @@
   ) !important;
 }
 
+/* Glass intensity presets. Balanced uses the Blur strength and Color boost
+ * settings above. Light and Strong replace them, and also the glass tint
+ * unless Customize colors is on. The core script mirrors these values for
+ * the transparent-page filter. */
+@media (-moz-pref("nebula-glass-preset", 1)) {
+  :root {
+    --nebula-glass: blur(14px) saturate(120%) !important;
+  }
+
+  @media not (-moz-pref("nebula-show-color-settings")) {
+    :root {
+      --nebula-color-glass: light-dark(
+        rgb(255 255 255 / 55%),
+        rgb(0 0 0 / 50%)
+      ) !important;
+    }
+  }
+}
+
+@media (-moz-pref("nebula-glass-preset", 3)) {
+  :root {
+    --nebula-glass: blur(56px) saturate(170%) !important;
+  }
+
+  @media not (-moz-pref("nebula-show-color-settings")) {
+    :root {
+      --nebula-color-glass: light-dark(
+        rgb(255 255 255 / 30%),
+        rgb(0 0 0 / 30%)
+      ) !important;
+    }
+  }
+}
+
+/* Filters for glass over see-through pages or window: a solid floor alone, or the
+ * floor and the glass blur in one. The script supplies the second from the
+ * blur settings. Zen marks light or dark on the root only for workspaces with
+ * their own color theme; the default theme follows the window scheme.
+ * These URLs resolve from the stylesheet that uses them, in modules/. */
+:root {
+  --nebula-glass-floor: url("../filters/glass-floor.svg#dark");
+  --nebula-glass-underlay: var(
+    --nebula-glass-underlay-dark,
+    url("../filters/glass-underlay.svg#dark")
+  );
+}
+
+:root[zen-should-be-dark-mode="false"] {
+  --nebula-glass-floor: url("../filters/glass-floor.svg#light");
+  --nebula-glass-underlay: var(
+    --nebula-glass-underlay-light,
+    url("../filters/glass-underlay.svg#light")
+  );
+}
+
+@media (-moz-pref("zen.view.window.scheme", 1)) or ((-moz-pref("zen.view.window.scheme", 2)) and (not (-moz-system-dark-theme))) {
+  :root:not([zen-should-be-dark-mode], [privatebrowsingmode="temporary"]) {
+    --nebula-glass-floor: url("../filters/glass-floor.svg#light");
+    --nebula-glass-underlay: var(
+      --nebula-glass-underlay-light,
+      url("../filters/glass-underlay.svg#light")
+    );
+  }
+}
+
 /* Opaque glass when blur is unwanted or cannot work: the OS asks for reduced
  * transparency (Windows turns it on with Energy Saver), or Zen detected
  * software rendering, which cannot blur the page behind the chrome. */
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --nebula-glass: none !important;
+    --nebula-glass-floor: none !important;
+    --nebula-glass-underlay: none !important;
     --nebula-color-glass: light-dark(
       rgb(242 242 242),
       rgb(28 28 28)
     ) !important;
   }
-}
-
-:root[zen-no-acrylic="true"] {
-  --nebula-glass: none !important;
-  --nebula-color-glass: light-dark(rgb(242 242 242), rgb(28 28 28)) !important;
 }
 
 /* Route Firefox and Zen radius tokens through the Nebula scale so native

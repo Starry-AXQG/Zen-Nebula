@@ -2,7 +2,7 @@
 // @name           Nebula Nova
 // @description    Central engine for Nebula Nova with all modules
 // @author         ItsTatsuya
-// @version        4.0.0
+// @version        4.3.0
 // @include        main
 // @grant          none
 // ==/UserScript==
@@ -75,10 +75,6 @@
           this.logger.error(`Module "${name}" failed to init:\n${err}`);
         }
       }
-    },
-
-    getModule(name) {
-      return this._modules.find((m) => m._name === name);
     },
 
     init() {
@@ -157,7 +153,8 @@
           if (data === "nebula-active-tab-glow") this.updateFaviconColor();
           if (
             data.startsWith("var-nebula-") ||
-            data === "nebula-ui-font-custom"
+            data === "nebula-ui-font-custom" ||
+            data === "nebula-glass-preset"
           ) {
             // Text fields write on every keystroke; restyle once they settle.
             clearTimeout(this._configSyncTimer);
@@ -171,8 +168,6 @@
 
       this.updateFaviconColor = this.updateFaviconColor.bind(this);
       this.updateLoadingState = this.updateLoadingState.bind(this);
-      this.updateSliding = this.updateSliding.bind(this);
-      this._toolbox = null;
       this._configSyncTimer = null;
     }
 
@@ -222,14 +217,6 @@
       });
       updateCompactMode();
 
-      // The compact sidebar slides in and out partly off-screen, where the
-      // transparent-page glass filter has no backdrop and would show its
-      // floor as a black edge. Mark the slide so CSS uses plain glass then.
-      this._toolbox = document.getElementById("navigator-toolbox");
-      this._toolbox?.addEventListener("transitionrun", this.updateSliding);
-      this._toolbox?.addEventListener("transitionend", this.updateSliding);
-      this._toolbox?.addEventListener("transitioncancel", this.updateSliding);
-
       // Toolbar mode detection
       this.modeObserver = new MutationObserver(() => this.updateToolbarModes());
       this.modeObserver.observe(this.root, {
@@ -241,13 +228,18 @@
       // Favicon color detection
       try {
         this._prefs = this._services().prefs;
-        this._prefs.addObserver(
+        // Zen no longer notifies observers registered on a name prefix such
+        // as "var-nebula-", so watch each text setting by its full name.
+        this._observedPrefs = [
           "nebula-active-tab-glow",
-          this._prefObserver,
-          false,
-        );
-        this._prefs.addObserver("var-nebula-", this._prefObserver);
-        this._prefs.addObserver("nebula-ui-font-custom", this._prefObserver);
+          "nebula-ui-font-custom",
+          "nebula-glass-preset",
+          ...(this._configPrefs || [])
+            .map((entry) => entry.property)
+            .filter((name) => name.startsWith("var-nebula-")),
+        ];
+        for (const name of this._observedPrefs)
+          this._prefs.addObserver(name, this._prefObserver);
       } catch (err) {
         Nebula.logger.warn(
           `⚠️ [Polyfill] Could not observe favicon glow preference: ${err}`,
@@ -278,15 +270,6 @@
       this.updateLoadingState();
 
       Nebula.logger.log("✅ [Polyfill] Detection active.");
-    }
-
-    /** Marks the compact sidebar while its slide transition runs. */
-    updateSliding(e) {
-      if (e.target !== this._toolbox || e.propertyName !== "translate") return;
-      this._toolbox.toggleAttribute(
-        "nebula-sliding",
-        e.type === "transitionrun",
-      );
     }
 
     /** Mirrors the selected tab's busy state for the tab loading animation. */
@@ -323,10 +306,15 @@
         if (this._destroyed) return;
         this._configPrefs = config.filter((entry) => entry.property);
         const prefs = services.prefs;
-        this._migrateUiFontPref(prefs);
+        try {
+          this._migrateUiFontPref(prefs);
+        } catch (err) {
+          Nebula.logger.warn(`[Config] Could not migrate UI font pref: ${err}`);
+        }
         const defaults = prefs.getDefaultBranch("");
         for (const entry of this._configPrefs) {
-          // Zen owns the window-control and Essentials glow options; keep their native defaults.
+          // Zen owns the window-control and Essentials glow options; keep their native
+          // defaults.
           if (!/^(?:var-)?nebula-/.test(entry.property)) continue;
           const value = entry.defaultValue;
           try {
@@ -351,9 +339,14 @@
 
     /** Validate editable CSS values without overwriting the user's saved input. */
     configCssValue(entry) {
-      const value = this._services()
-        .prefs.getStringPref(entry.property, entry.defaultValue)
-        .trim();
+      let value = entry.defaultValue;
+      try {
+        value = this._services().prefs.getStringPref(
+          entry.property,
+          entry.defaultValue,
+        );
+      } catch {}
+      value = String(value ?? "").trim();
       let property = "color";
       let candidate = value;
       if (entry.property === "nebula-ui-font-custom") property = "font-family";
@@ -366,14 +359,44 @@
       } else if (entry.property.endsWith("border-radius"))
         property = "border-radius";
       else if (entry.property.endsWith("essentials-width")) property = "width";
-      else if (entry.property.endsWith("workspace-grayscale")) {
+      else if (entry.property.endsWith("media-player-offset")) {
+        // A length that may be negative; translate rejects keywords like auto.
+        property = "translate";
+        candidate = `0 ${value}`;
+      } else if (entry.property.endsWith("workspace-grayscale")) {
         property = "filter";
         candidate = `grayscale(${value})`;
       }
-      if (value && CSS.supports(property, candidate)) return value;
+      if (
+        value &&
+        this._selfContained(value) &&
+        CSS.supports(property, candidate)
+      )
+        return value;
       return entry.property === "nebula-ui-font-custom"
         ? "system-ui"
         : entry.defaultValue;
+    }
+
+    /**
+     * CSS.supports() accepts a value that ends inside a comment, string or
+     * function, because the parser closes them at the end of input. Pasted
+     * into the shared sheet, such a value swallows every later declaration.
+     */
+    _selfContained(value) {
+      if (/\/\*|\\|[\x00-\x1f]/.test(value)) return false;
+      let quote = null;
+      const stack = [];
+      for (const char of value) {
+        if (quote) {
+          if (char === quote) quote = null;
+        } else if (char === '"' || char === "'") quote = char;
+        else if (char === "(" || char === "[") stack.push(char);
+        else if (char === ")" && stack.pop() !== "(") return false;
+        else if (char === "]" && stack.pop() !== "[") return false;
+        else if (";{}!".includes(char)) return false;
+      }
+      return !quote && stack.length === 0;
     }
 
     /** Settings and Places are separate documents, so root variables must be bridged. */
@@ -401,7 +424,8 @@
         const css = `@-moz-document url("chrome://browser/content/browser.xhtml"),
             url("chrome://browser/content/places/bookmarksSidebar.xhtml"),
             url("chrome://browser/content/places/historySidebar.xhtml"),
-            url-prefix("about:preferences") {
+            url-prefix("about:preferences"),
+            url-prefix("chrome://sine/content/Nebula/") {
             :root, :root#main-window { ${declarations} ${this._underlayDeclarations()} }
           }
           html[mozdisallowselectionprint] {
@@ -436,7 +460,18 @@
      * the user's blur and saturation are generated into one SVG filter.
      */
     _underlayDeclarations() {
+      // Light and Strong replace the blur fields; keep in step with
+      // config.css.
+      const presets = {
+        1: { "glass-blur": "14px", "glass-saturation": "120%" },
+        3: { "glass-blur": "56px", "glass-saturation": "170%" },
+      };
+      let preset = 2;
+      try {
+        preset = this._services().prefs.getIntPref("nebula-glass-preset", 2);
+      } catch {}
       const value = (suffix) => {
+        if (presets[preset]) return presets[preset][suffix];
         const entry = this._configPrefs.find((e) =>
           e.property.endsWith(suffix),
         );
@@ -452,7 +487,9 @@
       // The floor is clipped to the element: unclipped, it fills the blur's
       // inflated region and darkens the edges. Resetting alpha after the blur
       // renormalises the edges to pixels inside the element, so opaque pages
-      // match plain blur().
+      // match plain blur(). The floor stands in for the system backdrop
+      // behind the window. Zen's tints lie over it, so using Zen's own window
+      // color tinted it twice and the glass went black.
       const filter = (id, color) =>
         `<filter id="${id}" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">` +
         `<feFlood flood-color="${color}" x="0" y="0" width="100%" height="100%" result="floor"/>` +
@@ -461,7 +498,7 @@
         `<feComponentTransfer><feFuncA type="linear" slope="0" intercept="1"/></feComponentTransfer>` +
         `<feColorMatrix type="saturate" values="${amount}"/></filter>`;
       const svg = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg">${filter("dark", "black")}${filter("light", "white")}</svg>`,
+        `<svg xmlns="http://www.w3.org/2000/svg">${filter("dark", "#404040")}${filter("light", "#ebebeb")}</svg>`,
       )}`;
       return (
         `--nebula-glass-underlay-dark: url("${svg}#dark") !important;` +
@@ -577,6 +614,7 @@
         );
       } catch {}
       if (activeTabGlow !== 2) {
+        this._faviconTab = null;
         this._faviconRequest++;
         if (this._faviconTimeout) clearTimeout(this._faviconTimeout);
         this._faviconLoadCancel?.();
@@ -589,8 +627,22 @@
       const requestId = ++this._faviconRequest;
       if (this._faviconTimeout) clearTimeout(this._faviconTimeout);
       this._faviconLoadCancel?.();
-      this.root.style.removeProperty("--nebula-selected-favicon-color");
+      // Sites with animated favicons (a progress ring on the logo) swap the
+      // icon many times a second. Clearing the color on every frame made the
+      // glow flash, so the same tab on the same site keeps its color until
+      // the next one is sampled; a tab switch or navigation starts from none.
+      let site = "";
+      try {
+        site = tab?.linkedBrowser?.currentURI?.prePath || "";
+      } catch {}
+      const sameTab =
+        this._faviconTab?.deref() === tab && this._faviconSite === site;
+      this._faviconTab = tab ? new WeakRef(tab) : null;
+      this._faviconSite = site;
+      if (!sameTab)
+        this.root.style.removeProperty("--nebula-selected-favicon-color");
       if (!iconUrl) {
+        this.root.style.removeProperty("--nebula-selected-favicon-color");
         return;
       }
 
@@ -603,9 +655,10 @@
           const img = tab.iconImage || tab.querySelector(".tab-icon-image");
           if (!img) throw new Error("Selected tab has no favicon image");
           if (!img.complete || !img.naturalWidth) {
+            // No timeout: a slow icon must still paint when it arrives. A tab
+            // switch, icon change, or destroy() cancels the wait instead.
             await new Promise((resolve, reject) => {
               const finish = (error) => {
-                clearTimeout(timeout);
                 img.removeEventListener("load", loaded);
                 img.removeEventListener("error", failed);
                 if (this._faviconLoadCancel === cancel)
@@ -620,10 +673,6 @@
               const failed = () => finish(new Error("Favicon failed to load"));
               const cancel = () =>
                 finish(new Error("Favicon request cancelled"));
-              const timeout = setTimeout(
-                () => finish(new Error("Favicon load timed out")),
-                3000,
-              );
               this._faviconLoadCancel = cancel;
               img.addEventListener("load", loaded);
               img.addEventListener("error", failed);
@@ -650,7 +699,9 @@
             );
             this._faviconCanvas.width = size;
             this._faviconCanvas.height = size;
-            this._faviconCtx = this._faviconCanvas.getContext("2d");
+            this._faviconCtx = this._faviconCanvas.getContext("2d", {
+              willReadFrequently: true,
+            });
           }
 
           const ctx = this._faviconCtx;
@@ -676,6 +727,9 @@
 
           let best = null;
           let brightCandidate = null;
+          // Fully gray icons (black, white, gray) have no vibrancy; use the
+          // first one so a monochrome favicon still gets a neutral glow.
+          let grayFallback = null;
 
           for (const c of counts.values()) {
             const hsl = this.rgbToHsl(c.r, c.g, c.b);
@@ -683,8 +737,10 @@
             const brightness = (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
             const score = c.freq * vibrancy * brightness;
 
-            if (!best || score > best.score)
+            if (score > 0 && (!best || score > best.score))
               best = { ...c, score, brightness, hsl };
+            else if (!grayFallback)
+              grayFallback = { ...c, score, brightness, hsl };
             // White highlights should not replace a darker logo color.
             if (brightness > 0.5 && hsl.s > 0.15) {
               if (!brightCandidate || score > brightCandidate.score)
@@ -694,6 +750,8 @@
 
           if (best && best.r + best.g + best.b < 300 && brightCandidate)
             best = brightCandidate;
+          // An animated frame that is only gray keeps the last color.
+          if (!best && !sameTab) best = grayFallback;
 
           if (best) {
             let { r, g, b, hsl } = best;
@@ -711,7 +769,8 @@
               "--nebula-selected-favicon-color",
               finalColor,
             );
-          } else {
+          } else if (!sameTab) {
+            // A frame with no usable color (blank or gray) keeps the last one.
             this.root.style.removeProperty("--nebula-selected-favicon-color");
           }
         } catch (err) {
@@ -783,16 +842,6 @@
       this.compactObserver?.disconnect();
       this.compactObserver = null;
       this.root.removeAttribute("nebula-compact-mode");
-      if (this._toolbox) {
-        for (const type of [
-          "transitionrun",
-          "transitionend",
-          "transitioncancel",
-        ])
-          this._toolbox.removeEventListener(type, this.updateSliding);
-        this._toolbox.removeAttribute("nebula-sliding");
-        this._toolbox = null;
-      }
       this.modeObserver?.disconnect();
       this._gBrowserWaitResolve?.(false);
       this._gBrowserWaitResolve = null;
@@ -804,15 +853,12 @@
 
       if (this._configSyncTimer) clearTimeout(this._configSyncTimer);
       this._configSyncTimer = null;
-      for (const name of [
-        "nebula-active-tab-glow",
-        "nebula-ui-font-custom",
-        "var-nebula-",
-      ]) {
+      for (const name of this._observedPrefs || []) {
         try {
           this._services().prefs.removeObserver(name, this._prefObserver);
         } catch {}
       }
+      this._observedPrefs = null;
       this._prefs = null;
 
       // The variables sheet is shared; only the last browser window drops it.
@@ -915,7 +961,10 @@
 
       const moduleInstance = this;
 
-      proto.blendWithWhiteOverlay = function (baseColor, opacity) {
+      proto.blendWithWhiteOverlay = this._patchedMethod = function (
+        baseColor,
+        opacity,
+      ) {
         if (!moduleInstance._patched) {
           return original.call(this, baseColor, opacity);
         }
@@ -951,10 +1000,16 @@
 
       if (this._patched) {
         const proto = this._patchedPrototype;
-        if (proto && this._origMethods.has(proto)) {
+        // Another mod may have wrapped this patch since; restoring would drop
+        // its wrapper. The patch stays inert once _patched is false.
+        if (
+          proto?.blendWithWhiteOverlay === this._patchedMethod &&
+          this._origMethods.has(proto)
+        ) {
           proto.blendWithWhiteOverlay = this._origMethods.get(proto);
-          this._origMethods.delete(proto);
         }
+        this._origMethods.delete(proto);
+        this._patchedMethod = null;
         this._patched = false;
         this._patchedPrototype = null;
       }
@@ -973,7 +1028,6 @@
       this.originalActivateMediaControls = null;
       this.patchedActivateMediaControls = null;
       this.cardObserver = null;
-      this._controllerWaitTimer = null;
       this._destroyed = false;
       this._prefs = null;
       this.backgroundEnabled = false;
@@ -985,49 +1039,16 @@
 
     init() {
       this._destroyed = false;
-      this._controllerWaitTries = 0;
-      this._waitForController();
-    }
-
-    _waitForController() {
-      if (this._destroyed) return;
-      if (
-        typeof window.gZenMediaController?.activateMediaControls ===
-          "function" &&
-        document.querySelector("#zen-media-controls-toolbar")
-      ) {
-        this._onControllerReady();
-      } else if (++this._controllerWaitTries <= 150) {
-        // Popup windows never get the media toolbar; give up after 30s.
-        this._controllerWaitTimer = setTimeout(() => {
-          this._controllerWaitTimer = null;
-          this._waitForController();
-        }, 200);
-      }
-    }
-
-    _onControllerReady() {
-      if (this.originalActivateMediaControls) return;
-
-      const manager = window.gZenMediaController;
+      // Popup windows have no media toolbar.
       this.toolbar = document.querySelector("#zen-media-controls-toolbar");
-      const original = manager.activateMediaControls;
-      this.originalActivateMediaControls = original;
-      this.patchedActivateMediaControls = (controller, browser) => {
-        // Another mod may have wrapped this patch; stay inert after destroy().
-        if (this._destroyed) return original.call(manager, controller, browser);
-        const existingCards = new Set(this._getCards());
-        const result = original.call(manager, controller, browser);
-        const newCard = this._getCards().find(
-          (card) =>
-            !existingCards.has(card) && !card.hasAttribute("media-sharing"),
-        );
-        if (newCard) this._bindCard(newCard, controller, browser);
-        return result;
-      };
-      manager.activateMediaControls = this.patchedActivateMediaControls;
+      if (!this.toolbar) return;
 
-      this.cardObserver = new MutationObserver(() => this._pruneCards());
+      // Zen builds its media controller after the window's delayed startup,
+      // which can come long after this script runs (a window opened in the
+      // background, a slow session restore). Waiting on a timer gave up and
+      // left the whole session without artwork. Watching the toolbar instead
+      // hooks in no later than the first card Zen adds.
+      this.cardObserver = new MutationObserver(() => this._onCardsChanged());
       this.cardObserver.observe(this.toolbar, { childList: true });
       try {
         this._prefs =
@@ -1048,8 +1069,36 @@
           `⚠️ [MediaCoverArt] Could not observe settings: ${err}`,
         );
       }
-      this._bindExistingCards();
+      this._onCardsChanged();
+    }
 
+    _onCardsChanged() {
+      if (this._destroyed) return;
+      this._hookController();
+      this._pruneCards();
+      // Cards Zen added before the hook existed are matched to a tab here.
+      this._bindExistingCards();
+    }
+
+    _hookController() {
+      if (this.originalActivateMediaControls) return;
+      const manager = window.gZenMediaController;
+      if (typeof manager?.activateMediaControls !== "function") return;
+      const original = manager.activateMediaControls;
+      this.originalActivateMediaControls = original;
+      this.patchedActivateMediaControls = (controller, browser) => {
+        // Another mod may have wrapped this patch; stay inert after destroy().
+        if (this._destroyed) return original.call(manager, controller, browser);
+        const existingCards = new Set(this._getCards());
+        const result = original.call(manager, controller, browser);
+        const newCard = this._getCards().find(
+          (card) =>
+            !existingCards.has(card) && !card.hasAttribute("media-sharing"),
+        );
+        if (newCard) this._bindCard(newCard, controller, browser);
+        return result;
+      };
+      manager.activateMediaControls = this.patchedActivateMediaControls;
       Nebula.logger.log("✅ [MediaCoverArt] Hooked into MediaPlayer.");
     }
 
@@ -1075,11 +1124,21 @@
     }
 
     _bindExistingCards() {
+      const unbound = this._getCards().filter(
+        (card) =>
+          !card.hasAttribute("media-sharing") &&
+          !this.cardControllers.has(card),
+      );
+      if (!unbound.length) return;
+      const bound = new Set(
+        [...this.cardControllers.values()].map((entry) => entry.controller),
+      );
       const candidates = [];
       for (const browser of window.gBrowser?.browsers || []) {
         try {
           const controller = browser.browsingContext?.mediaController;
           if (typeof controller?.getMetadata !== "function") continue;
+          if (bound.has(controller)) continue;
           let title = null;
           try {
             title = controller.getMetadata()?.title;
@@ -1092,20 +1151,25 @@
         }
       }
 
-      for (const card of this._getCards()) {
-        if (card.hasAttribute("media-sharing")) continue;
+      for (const card of unbound) {
         const title = card.querySelector(".zen-media-title")?.textContent;
         let index = candidates.findIndex(
           (candidate) => candidate.title && candidate.title === title,
         );
         if (index < 0) {
-          const activeCandidates = candidates.filter(
+          // A controller whose known title differs belongs to another card,
+          // such as a second card showing the same title.
+          const open = candidates.filter(
+            (candidate) =>
+              !candidate.title || !title || candidate.title === title,
+          );
+          const activeCandidates = open.filter(
             ({ controller }) => controller.isActive,
           );
           if (activeCandidates.length === 1) {
             index = candidates.indexOf(activeCandidates[0]);
-          } else if (candidates.length === 1) {
-            index = 0;
+          } else if (open.length === 1) {
+            index = candidates.indexOf(open[0]);
           }
         }
         if (index >= 0) {
@@ -1153,7 +1217,7 @@
               ? url.searchParams.get("v")
               : url.pathname.match(/^\/(?:shorts|live)\/([^/]+)/)?.[1];
         } else if (hostname === "youtu.be") {
-          videoId = url.pathname.slice(1);
+          videoId = url.pathname.split("/")[1];
         }
         if (/^[a-zA-Z0-9_-]{11}$/.test(videoId || "")) {
           return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
@@ -1175,11 +1239,24 @@
         // The URL fallback can still provide artwork for a YouTube tab.
       }
       const artwork = metadata?.artwork;
+      const artworkSize = (sizes) => {
+        if (typeof sizes !== "string") return 0;
+        let max = 0;
+        for (const token of sizes.trim().split(/\s+/)) {
+          if (token.toLowerCase() === "any") return Infinity;
+          const m = /^(\d+)x(\d+)$/i.exec(token);
+          if (m) {
+            const area = Number(m[1]) * Number(m[2]);
+            if (area > max) max = area;
+          }
+        }
+        return max;
+      };
       const sorted = (Array.isArray(artwork) ? [...artwork] : []).sort(
         (a, b) => {
-          const [aw, ah] = a?.sizes?.split("x").map(Number) || [0, 0];
-          const [bw, bh] = b?.sizes?.split("x").map(Number) || [0, 0];
-          return bw * bh - aw * ah;
+          const sa = artworkSize(a?.sizes);
+          const sb = artworkSize(b?.sizes);
+          return sb === sa ? 0 : sb > sa ? 1 : -1;
         },
       );
 
@@ -1226,10 +1303,6 @@
 
     destroy() {
       this._destroyed = true;
-      if (this._controllerWaitTimer) {
-        clearTimeout(this._controllerWaitTimer);
-        this._controllerWaitTimer = null;
-      }
 
       if (
         window.gZenMediaController?.activateMediaControls ===
@@ -1265,26 +1338,156 @@
     }
   }
 
+  // ========== NebulaMediaHeightModule ==========
+  // Zen sizes the player box once, from the front card's height when the
+  // player appears, and never again. Music that starts while the sidebar is
+  // collapsed is measured at 0px, and any later change in card height (the
+  // sidebar width, fonts, artwork) leaves the box shorter than the card, so
+  // the card covers the tab above it. Keep Zen's measurement current.
+  class NebulaMediaHeightModule {
+    constructor() {
+      this.toolbar = null;
+      this.resizeObserver = null;
+      this.mutationObserver = null;
+      this.cardHeights = new Map();
+      this.toolbarHeight = 0;
+      this._frame = 0;
+      this._schedule = () => {
+        if (!this._frame && this.toolbar)
+          this._frame = window.requestAnimationFrame(() => this._sync());
+      };
+    }
+
+    init() {
+      // Popup windows have no media toolbar.
+      this.toolbar = document.querySelector("#zen-media-controls-toolbar");
+      if (!this.toolbar) return;
+      // Border-box sizes from the observer ignore the stack's scale
+      // transform, which a bounding rect would include mid-animation.
+      this.resizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const size = entry.borderBoxSize?.[0];
+          if (!size) continue;
+          if (entry.target === this.toolbar)
+            this.toolbarHeight = size.blockSize;
+          else this.cardHeights.set(entry.target, size.blockSize);
+        }
+        this._schedule();
+      });
+      this.resizeObserver.observe(this.toolbar);
+      // Cards come and go, and Zen marks the new front card with attributes.
+      this.mutationObserver = new MutationObserver(() => {
+        this._observeCards();
+        this._schedule();
+      });
+      this.mutationObserver.observe(this.toolbar, {
+        childList: true,
+        attributes: true,
+        attributeFilter: ["hidden"],
+      });
+      // The card shrinks back after a hover; measure once it has.
+      this.toolbar.addEventListener("mouseleave", this._schedule);
+      this._observeCards();
+    }
+
+    _observeCards() {
+      for (const card of this.cardHeights.keys()) {
+        if (card.isConnected) continue;
+        this.resizeObserver.unobserve(card);
+        this.cardHeights.delete(card);
+      }
+      for (const card of this.toolbar.querySelectorAll(".zen-media-card")) {
+        if (this.cardHeights.has(card)) continue;
+        this.cardHeights.set(card, 0);
+        this.resizeObserver.observe(card);
+        this.mutationObserver.observe(card, {
+          attributes: true,
+          attributeFilter: ["hidden", "stacked-behind", "zen-removing"],
+        });
+      }
+    }
+
+    _sync() {
+      this._frame = 0;
+      const toolbar = this.toolbar;
+      if (!toolbar || toolbar.hidden) return;
+      this._syncSpace();
+      // Hovering expands the card; the box must keep its collapsed height.
+      if (toolbar.matches(":hover")) return;
+      const front =
+        window.gZenMediaController?.frontCard?.element ??
+        toolbar.querySelector(
+          ".zen-media-card:not([hidden], [stacked-behind], [zen-removing])",
+        );
+      if (!front || front.hidden || front.hasAttribute("zen-removing")) return;
+      const height = this.cardHeights.get(front);
+      // A collapsed sidebar can lay the card out at 0px; keep the last value.
+      if (!(height > 0)) return;
+      const current = parseFloat(
+        toolbar.style.getPropertyValue("--zen-media-collapsed-height"),
+      );
+      if (Math.abs(current - height) < 0.5) return;
+      toolbar.style.setProperty("--zen-media-collapsed-height", `${height}px`);
+    }
+
+    /** Room the player takes in the sidebar, for layouts that fix the tab
+     * list's height (SuperPins' pinned extensions) and must leave it free. */
+    _syncSpace() {
+      if (!(this.toolbarHeight > 0)) return;
+      const style = window.getComputedStyle(this.toolbar);
+      const gap = parseFloat(
+        window.getComputedStyle(this.toolbar.parentElement).rowGap,
+      );
+      const space =
+        this.toolbarHeight +
+        (parseFloat(style.marginTop) || 0) +
+        (Number.isFinite(gap) ? gap : 0);
+      const value = `${Math.round(space * 10) / 10}px`;
+      if (
+        document.documentElement.style.getPropertyValue(
+          "--nebula-media-player-space",
+        ) !== value
+      ) {
+        document.documentElement.style.setProperty(
+          "--nebula-media-player-space",
+          value,
+        );
+      }
+    }
+
+    destroy() {
+      if (this._frame) window.cancelAnimationFrame(this._frame);
+      this._frame = 0;
+      this.resizeObserver?.disconnect();
+      this.resizeObserver = null;
+      this.mutationObserver?.disconnect();
+      this.mutationObserver = null;
+      this.toolbar?.removeEventListener("mouseleave", this._schedule);
+      document.documentElement.style.removeProperty(
+        "--nebula-media-player-space",
+      );
+      this.cardHeights.clear();
+      this.toolbar = null;
+    }
+  }
+
   // ========== NebulaMenuModule ==========
   class NebulaMenuModule {
     constructor() {
       this.root = document.documentElement;
       this.STAGGER_DELAY = 15;
+      this.MENU_STAGGER_DELAY = 50;
       this.MAX_DELAY = 200;
+      // Descendant forms (".panel-subview .subviewbutton", "vbox.panel-subview-body > *")
+      // matched a subset of these and were dropped.
       this.MENU_ITEM_SELECTORS = [
         "menuitem",
         "menuseparator",
         ".subviewbutton",
         ".panel-menuitem",
         ".panel-list-item",
-        ".PanelUI-subView .subviewbutton",
         ".panel-subview-body > *",
-        ".panel-subview .subviewbutton",
         'toolbarbutton[class*="subviewbutton"]',
-        ".cui-widget-panel .subviewbutton",
-        "vbox.panel-subview-body > *",
-        ".panel-subview-body > toolbarbutton",
-        ".panel-subview-body > .subviewbutton",
       ];
 
       this.observers = new Map();
@@ -1387,16 +1590,32 @@
 
     animateMenuItems(popup) {
       if (!popup) return;
-      const items = this.getMenuItems(popup);
       // Batch DOM updates for animation
       window.requestAnimationFrame(() => {
-        if (!popup.isConnected) return;
-        items.forEach((item, index) => this.animateItem(item, index));
+        // stop() may have run since popupshowing. It has already cleaned up,
+        // and a late class would keep animating with animations turned off.
+        if (!this._listening || !popup.isConnected) return;
+        let items = this.getMenuItems(popup);
+        let step = this.STAGGER_DELAY;
+        if (popup.localName === "menupopup") {
+          // Collected here rather than at popupshowing: the context menu
+          // hides most of its ~110 items in its own popupshowing handler,
+          // and some are hidden by CSS only. Counting those spread the
+          // stagger so thin it disappeared.
+          items = items.filter((item) => item.checkVisibility?.() ?? true);
+          // Rows start 50ms apart like the URL bar results, compressed so
+          // a long menu's last row still starts within MAX_DELAY.
+          step = Math.min(
+            this.MENU_STAGGER_DELAY,
+            this.MAX_DELAY / Math.max(1, items.length - 1),
+          );
+        }
+        items.forEach((item, index) => this.animateItem(item, index, step));
       });
     }
 
-    animateItem(item, index) {
-      const delay = Math.min(index * this.STAGGER_DELAY, this.MAX_DELAY);
+    animateItem(item, index, step = this.STAGGER_DELAY) {
+      const delay = Math.min(Math.round(index * step), this.MAX_DELAY);
       item.style.animationDelay = `${delay}ms`;
       item.classList.add("nebula-menu-anim");
     }
@@ -1430,7 +1649,6 @@
             ? popup.matches && popup.matches(selector)
             : popup.localName === selector,
         ) ||
-        popup.classList.contains("panel-subview") ||
         popup.classList.contains("PanelUI-subView") ||
         popup.querySelector(".panel-subview-body")
       );
@@ -1442,6 +1660,8 @@
       const observer = new MutationObserver((mutations) => {
         // A cancelled show never fires popuphidden; release the observer here.
         if (popup.state === "closed") {
+          clearTimeout(this._menuTimers.get(popup));
+          this._menuTimers.delete(popup);
           observer.disconnect();
           this.observers.delete(popup);
           return;
@@ -1809,14 +2029,99 @@
     }
   }
 
+  // ========== NebulaSettingsPageModule ==========
+  /**
+   * Opens Nebula's own settings page from its settings button in Sine's mod
+   * list. Without this script, Sine's dialog still opens from the same
+   * preferences.json. Every browser window listens; the first one to see the
+   * click handles it and stops the rest.
+   */
+  class NebulaSettingsPageModule {
+    static URL = "chrome://sine/content/Nebula/nebula/settings/settings.html";
+    static PAGE = /^about:(?:preferences|settings)\b/;
+
+    constructor() {
+      this._services = null;
+      this._pages = new Set();
+      this._onClick = this._onClick.bind(this);
+    }
+
+    init() {
+      try {
+        this._services =
+          globalThis.Services ||
+          ChromeUtils.importESModule("resource://gre/modules/Services.sys.mjs")
+            .Services;
+        // Sine versions without the sine: package cannot serve the page;
+        // this throws there and Sine's dialog stays in use.
+        Cc["@mozilla.org/chrome/chrome-registry;1"]
+          .getService(Ci.nsIChromeRegistry)
+          .convertChromeURL(
+            this._services.io.newURI(NebulaSettingsPageModule.URL),
+          );
+        this._services.obs.addObserver(this, "document-element-inserted");
+      } catch (err) {
+        this._services = null;
+        Nebula.logger.warn(`⚠️ [SettingsPage] Using Sine's dialog: ${err}`);
+        return;
+      }
+      // Settings pages that were open before this script ran: tabs, and the
+      // <browser> in Zen's own Settings window.
+      for (const win of this._services.wm.getEnumerator(null)) {
+        try {
+          for (const browser of win.document.querySelectorAll("browser"))
+            this.observe(browser.contentDocument);
+        } catch {}
+      }
+    }
+
+    observe(doc) {
+      const page = doc?.defaultView;
+      if (!page || !NebulaSettingsPageModule.PAGE.test(doc.documentURI)) return;
+      this._pages.add(page);
+      page.addEventListener("click", this._onClick, true);
+      page.addEventListener("unload", () => this._pages.delete(page), {
+        once: true,
+      });
+    }
+
+    _onClick(event) {
+      const button = event.target?.closest?.(".sineItemConfigureButton");
+      if (button?.closest(".sineItem")?.getAttribute("mod-id") !== "Nebula")
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      // Settings may be its own window; open the page in a browser window.
+      const win =
+        this._services.wm.getMostRecentWindow("navigator:browser") || window;
+      win.switchToTabHavingURI(NebulaSettingsPageModule.URL, true);
+      win.focus();
+    }
+
+    destroy() {
+      try {
+        this._services?.obs.removeObserver(this, "document-element-inserted");
+      } catch {}
+      for (const page of this._pages) {
+        try {
+          page.removeEventListener("click", this._onClick, true);
+        } catch {}
+      }
+      this._pages.clear();
+      this._services = null;
+    }
+  }
+
   // Register Nebula Modules
   Nebula.register(NebulaPolyfillModule);
   Nebula.register(NebulaGradientSliderModule);
   Nebula.register(NebulaMediaCoverArtModule);
+  Nebula.register(NebulaMediaHeightModule);
   Nebula.register(NebulaMenuModule);
   Nebula.register(NebulaCtrlTabDualBackgroundModule);
   Nebula.register(NebulaSearchSuggestionsModule);
   Nebula.register(NebulaPopupBlurModule);
+  Nebula.register(NebulaSettingsPageModule);
 
   // Start the core
   Nebula.init();

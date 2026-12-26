@@ -48,42 +48,58 @@
   position: relative !important;
 }
 
-/* Keyframes */
-@keyframes miniplayer-gradient {
-  0% {
-    background-position: 0% 50%;
-  }
+/* "Raise the media player by": a bottom margin keeps the player in the
+   sidebar's flow, so the tabs make room instead of sliding under it. */
+#zen-media-controls-toolbar {
+  margin-bottom: var(--nebula-media-player-offset) !important;
+}
 
-  50% {
-    background-position: 100% 50%;
-  }
-
-  100% {
-    background-position: 0% 50%;
+/* Pinned extensions (Nebula's own, or SuperPins') fix the tab list at the
+   sidebar's height minus 27px, so the player overflowed onto the workspace
+   indicator. Leave room for the player, its offset, and the extensions row.
+   The script measures the player; 44px is its usual height plus margin and
+   gap. */
+@media (-moz-pref("nebula-pinned-extensions-mod")) or (-moz-pref("uc.superpins.pinned-extensions")) {
+  #TabsToolbar-customization-target:has(
+      > #zen-media-controls-toolbar:not([hidden])
+    )
+    > #tabbrowser-tabs {
+    height: calc(
+      100% - 27px - var(--nebula-media-player-space, 44px) -
+        var(--nebula-media-player-offset)
+    ) !important;
   }
 }
 
-/* Card: the same glass as the floating status panel and compact titlebar,
-   tinted with the tab colors so it reads as part of the sidebar. */
+/* Card: tinted with the tab colors so it reads as part of the sidebar. At
+   rest it lies on the sidebar, whose glass is already blurred, so it does not
+   blur again. Hovering lets it grow over the tabs, and stacked cards overlap;
+   only then does it need its own blur, held until the card has shrunk back. */
 #zen-media-controls-toolbar > .zen-media-card {
   isolation: isolate;
   border-radius: var(--nebula-border-radius) !important;
-  outline: 1px solid var(--nebula-color) !important;
-  outline-offset: -1px !important;
-  background-color: var(--nebula-color) !important;
-  backdrop-filter: var(--nebula-glass) !important;
-  box-shadow: 0 4px 14px var(--nebula-color-shadow) !important;
+  background: var(--nebula-color) !important;
+  backdrop-filter: none !important;
+  outline: none !important;
+  box-shadow: var(--nebula-glass-shadow) !important;
   transition:
     transform 0.35s var(--zen-media-stack-easing),
     opacity 0.3s var(--zen-media-stack-easing),
     filter 0.3s var(--zen-media-stack-easing),
     padding 0.3s ease-out,
     background-color 0.3s ease,
-    box-shadow 0.3s ease !important;
+    box-shadow 0.3s ease,
+    backdrop-filter 0s 0.35s !important;
 
   &:hover {
     background-color: var(--nebula-color-hover) !important;
   }
+}
+
+#zen-media-controls-toolbar:is(:hover, :has(> [stacked-behind]))
+  > .zen-media-card {
+  backdrop-filter: var(--nebula-glass) !important;
+  transition-delay: 0s !important;
 }
 
 /* --------------------- Media Info --------------------- */
@@ -104,6 +120,9 @@
 
 #zen-media-controls-toolbar > .zen-media-card[nebula-has-cover-art] {
   color: white !important;
+  /* The artwork covers the card's own rim. */
+  outline: 1px solid rgb(255 255 255 / 12%) !important;
+  outline-offset: -1px !important;
 }
 
 #zen-media-controls-toolbar > .zen-media-card > .zen-media-main-vbox {
